@@ -3515,6 +3515,11 @@ export class InteractiveMode {
 				this.editor.setText("");
 				return;
 			}
+			if (text === "/todos") {
+				await this.handleTodosCommand();
+				this.editor.setText("");
+				return;
+			}
 			if (text === "/fork") {
 				this.showUserMessageSelector();
 				this.editor.setText("");
@@ -7173,6 +7178,77 @@ export class InteractiveMode {
 		return keyDisplayText(action);
 	}
 
+
+	private async handleTodosCommand(): Promise<void> {
+		const { ensureTool } = await import("../../utils/tools-manager.ts");
+		const rgPath = await ensureTool("rg");
+		if (!rgPath) {
+			this.showError("ripgrep (rg) is not available. Install it to use /todos.");
+			return;
+		}
+
+		const cwd = this.sessionManager.getCwd();
+		const patterns = ["TODO", "FIXME", "XXX", "HACK"];
+		const patternArg = patterns.join("|");
+
+		const { spawn } = await import("child_process");
+		const { createInterface } = await import("node:readline");
+
+		const args = [
+			"--no-heading",
+			"--line-number",
+			"--color=never",
+			"--no-messages",
+			"-e",
+			patternArg,
+			"--",
+			".",
+		];
+
+		const child = spawn(rgPath, args, {
+			cwd,
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+
+		const rl = createInterface({ input: child.stdout });
+		const results: string[] = [];
+		let stderr = "";
+
+		child.stderr?.on("data", (chunk) => {
+			stderr += chunk.toString();
+		});
+
+		rl.on("line", (line) => {
+			results.push(line);
+		});
+
+		await new Promise<void>((resolve) => {
+			child.on("close", () => {
+				rl.close();
+				resolve();
+			});
+		});
+
+		if (results.length === 0) {
+			this.chatContainer.addChild(new Spacer(1));
+			this.chatContainer.addChild(new ThemedText(() => theme.fg("dim", "No TODOs found in the codebase."), 1, 0));
+			this.ui.requestRender();
+			return;
+		}
+
+		const renderTodos = (): string => {
+			let output = `${theme.bold("TODOs in Codebase")}\n\n`;
+			output += `${theme.fg("dim", `Found ${results.length} item${results.length === 1 ? "" : "s"}`)}\n\n`;
+			for (const line of results) {
+				output += `${line}\n`;
+			}
+			return output;
+		};
+
+		this.chatContainer.addChild(new Spacer(1));
+		this.chatContainer.addChild(new ThemedText(renderTodos, 1, 0));
+		this.ui.requestRender();
+	}
 	private handleHotkeysCommand(): void {
 		// Navigation keybindings
 		const cursorUp = this.getEditorKeyDisplay("tui.editor.cursorUp");
